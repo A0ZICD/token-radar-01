@@ -1,4 +1,4 @@
-// Token Radar's dashboard, radar-2. It reads window.RADAR (written beside
+// Token Radar's dashboard, radar-3. It reads window.RADAR (written beside
 // dashboard/ by main.ts) and renders the ranked board, a filterable table, a
 // per-protocol detail drawer with the model's own inputs, the protocol's farm
 // plan and the token rates of its peers, and the model's own validation. No
@@ -333,7 +333,21 @@
         el('div', null, el('span', { text: 'Walk-forward (fit before 2024, test after; n=' + v.age_split_2.test_n + ')' }), el('b', { class: 'num', text: 'median error ' + split2X + 'x · within 2x ' + Math.round(v.age_split_2.within_2x * 100) + '% · within 3x ' + Math.round(v.age_split_2.within_3x * 100) + '%' })),
         el('div', null, el('span', { text: 'Starter baseline, flat 0.25x multiple (n=' + v.starter.n + ')' }), el('b', { class: 'num', text: 'median error ' + starterX + 'x · within 2x ' + Math.round(v.starter.within_2x * 100) + '%' }))
       ),
-      el('p', { class: 'sub', text: 'The fit is weak: a typical prediction is off by about ' + looX + 'x, and only about a third land within 2x of the real market cap. That is what the data says, and it is why implied value is an order of magnitude, not a price. The curve still beats the flat multiple on the same protocols (' + starterX + 'x), and it beats it again on protocols listed after the fit was made — on the 2025 split (' + splitX + 'x) and on the 2024 split (' + split2X + 'x).' })
+      el('p', { class: 'sub', text: 'The fit is weak: a typical prediction is off by about ' + looX + 'x, and only about a third land within 2x of the real market cap. That is what the data says, and it is why implied value is an order of magnitude, not a price. The curve still beats the flat multiple on the same protocols (' + starterX + 'x), and it beats it again on protocols listed after the fit was made — on the 2025 split (' + splitX + 'x) and on the 2024 split (' + split2X + 'x).' }),
+      el('h3', { text: 'Farm plans, sized by implied value' }),
+      el('p', { class: 'sub', text: 'Each row carries a six-step costed farm plan, and the plan scales with the protocol\'s implied value — the same number the row is ranked on — in four bands. A large opportunity justifies a larger, longer position; a small one gets a smaller, more conservative plan. The bands are set on implied value, not TVL, because the old TVL tiers ($50/$100/$150/$250 at $100M/$1B/$5B) almost never differentiated: no protocol in this snapshot reaches $5B of TVL, so 199 of 226 rows shared one $50 plan. The new bands fire on every row.' }),
+      el('table', { class: 'bins' },
+        el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Implied value' }), el('th', { scope: 'col', text: 'Capital' }), el('th', { scope: 'col', text: 'Weekly action' }), el('th', { scope: 'col', text: 'Hold' }), el('th', { scope: 'col', text: 'Gas to set up' }))),
+        el('tbody', null, [
+          ['Large, $20M+', '$400', '$40', '90 days', '~$12'],
+          ['Mid, $10M–$20M', '$250', '$25', '60 days', '~$8'],
+          ['Standard, $5M–$10M', '$150', '$15', '45 days', '~$6'],
+          ['Small, under $5M', '$75', '$10', '30 days', '~$4']
+        ].map(function (r) {
+          return el('tr', null, r.map(function (c) { return el('td', { class: 'num', text: c }); }));
+        }))
+      ),
+      el('p', { class: 'sub', text: 'The hold is the longer of the band\'s base and the age rule (60 days under six months, 45 under a year, 30 after that), so a young protocol is held longer whatever its size. The action itself still depends on the category — lending, DEX, bridge, staking and the rest each get their own step — and only the capital, weekly amount, hold and gas scale with size.' })
     );
   }
 
