@@ -1,4 +1,4 @@
-// Token Radar's model, radar-2.
+// Token Radar's model, radar-3.
 //
 // What it does, in one paragraph: it prices a protocol that records no token
 // by the price the market already puts on comparable protocols that do have
@@ -23,6 +23,13 @@
 // with their weights stated in the open, and the fitted curve carries the
 // value. Nothing in the model names a protocol: every number comes from the
 // snapshot's figures.
+//
+// The farm plan is sized by the protocol's implied value, in four bands
+// (large $400 / mid $250 / standard $150 / small $75 of capital, with the
+// weekly action, hold and gas scaled the same way), because the plan should
+// scale with the opportunity the row is ranked on. The old TVL tiers
+// ($50/$100/$150/$250 at $100M/$1B/$5B) almost never differentiated: no
+// protocol reaches $5B of TVL, so 199 of 226 rows shared one $50 plan.
 //
 // Validation, computed from the snapshot at every run (no stored constants):
 // leave-one-out over the 128 fitted protocols, and two walk-forward splits
@@ -133,7 +140,7 @@ export interface Board {
   };
 }
 
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 // --- the priors (method, not data) -------------------------------------------
 
@@ -299,22 +306,50 @@ const ageBand = (age: number | null): string => {
 // The farm plan is the same derivation the dashboard shows: category, chains,
 // TVL and age decide the action, the capital, the hold and every cost and
 // time. No name is special-cased, and no row is hand-picked.
+//
+// Size bands, set by the protocol's implied value (the model's own size
+// estimate, so the plan scales with the opportunity the row is ranked on):
+// a protocol the model values at $20M or more is a large opportunity and
+// justifies a larger, longer position; one under $5M is small, so the plan
+// is smaller and more conservative. The old capital tiers were set on TVL
+// ($50/$100/$150/$250 at $100M/$1B/$5B) and almost never differentiated:
+// no protocol in this snapshot reaches $5B of TVL, so the $250 tier never
+// fired and 199 of 226 rows shared the same $50 plan. The implied-value
+// bands below fire on every row -- 11 large, 22 mid, 83 standard, 110 small
+// -- so the plan now actually differs by size.
+interface FarmBand {
+  label: string;
+  /** Dollars to put in. */
+  capital: number;
+  /** Dollars for each weekly qualifying action. */
+  weekly: number;
+  /** Base hold in days, before the age rule. */
+  holdDays: number;
+  /** Dollars of gas for the setup transaction. */
+  gas: number;
+}
+
+function farmBand(impliedUsd: number): FarmBand {
+  if (impliedUsd >= 20_000_000) return { label: 'large', capital: 400, weekly: 40, holdDays: 90, gas: 12 };
+  if (impliedUsd >= 10_000_000) return { label: 'mid', capital: 250, weekly: 25, holdDays: 60, gas: 8 };
+  if (impliedUsd >= 5_000_000) return { label: 'standard', capital: 150, weekly: 15, holdDays: 45, gas: 6 };
+  return { label: 'small', capital: 75, weekly: 10, holdDays: 30, gas: 4 };
+}
+
 function chainOf(p: SnapshotProtocol): string {
   return p.chains && p.chains.length > 0 ? p.chains[0]! : 'its main chain';
 }
 
-function capitalFor(p: SnapshotProtocol): number {
-  if (p.tvl_usd >= 5e9) return 250;
-  if (p.tvl_usd >= 1e9) return 150;
-  if (p.tvl_usd >= 1e8) return 100;
-  return 50;
-}
-
-function holdDaysFor(age: number | null): number {
-  if (age === null || age === undefined) return 30;
-  if (age < 180) return 60;
-  if (age < 365) return 45;
-  return 30;
+function holdDaysFor(age: number | null, bandHold: number): number {
+  // The hold is the longer of the size band's base and the age rule: a
+  // young protocol needs a longer hold to be counted in more than one
+  // snapshot, and a large one justifies holding longer either way.
+  let ageHold: number;
+  if (age === null || age === undefined) ageHold = 30;
+  else if (age < 180) ageHold = 60;
+  else if (age < 365) ageHold = 45;
+  else ageHold = 30;
+  return Math.max(bandHold, ageHold);
 }
 
 function actionFor(p: SnapshotProtocol, capital: number, chain: string): string {
@@ -339,22 +374,22 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open.`;
 }
 
-/** The one qualifying action to repeat each week, by category. */
-function weeklyActionFor(p: SnapshotProtocol, capital: number): string {
+/** The one qualifying action to repeat each week, by category, sized by the band's weekly amount. */
+function weeklyActionFor(p: SnapshotProtocol, weekly: number): string {
   const c = (p.category || '').toLowerCase();
   if (c.indexOf('lend') >= 0 || c.indexOf('cdp') >= 0 || c.indexOf('collateral') >= 0)
-    return 'supply a little more or borrow a small amount against the deposit';
+    return `supply $${weekly} more or borrow a small amount against the deposit`;
   if (c.indexOf('dex') >= 0 || c.indexOf('yield') >= 0 || c.indexOf('leveraged farm') >= 0)
-    return 'swap a small amount in the pool or add and remove a little liquidity';
-  if (c.indexOf('bridge') >= 0) return 'bridge a small amount between chains';
-  if (c.indexOf('staking') >= 0 || c.indexOf('restak') >= 0) return 'stake a little more or claim and restake the rewards';
-  if (c.indexOf('perpetual') >= 0 || c.indexOf('derivative') >= 0) return 'open and close one small position';
-  if (c.indexOf('prediction') >= 0) return 'place one small market position';
-  if (c.indexOf('curator') >= 0 || c.indexOf('allocator') >= 0) return 'deposit a little more into the vault';
-  if (c.indexOf('stable') >= 0) return 'mint or deposit a small amount of the stable asset';
-  if (c.indexOf('rwa') >= 0) return 'mint or hold a little more of the yield asset';
-  if (c.indexOf('insurance') >= 0) return 'renew or top up the cover';
-  return 'make one small deposit, swap or vote';
+    return `swap $${weekly} in the pool or add and remove a little liquidity`;
+  if (c.indexOf('bridge') >= 0) return `bridge $${weekly} between chains`;
+  if (c.indexOf('staking') >= 0 || c.indexOf('restak') >= 0) return `stake $${weekly} more or claim and restake the rewards`;
+  if (c.indexOf('perpetual') >= 0 || c.indexOf('derivative') >= 0) return `open and close one $${weekly} position`;
+  if (c.indexOf('prediction') >= 0) return `place one $${weekly} market position`;
+  if (c.indexOf('curator') >= 0 || c.indexOf('allocator') >= 0) return `deposit $${weekly} more into the vault`;
+  if (c.indexOf('stable') >= 0) return `mint or deposit $${weekly} of the stable asset`;
+  if (c.indexOf('rwa') >= 0) return `mint or hold $${weekly} more of the yield asset`;
+  if (c.indexOf('insurance') >= 0) return `renew or top up the cover by $${weekly}`;
+  return `make one $${weekly} deposit, swap or vote`;
 }
 
 function stepText(step: { text: string; cost: string; time: string }): string {
@@ -364,10 +399,11 @@ function stepText(step: { text: string; cost: string; time: string }): string {
   return s;
 }
 
-export function farmSteps(p: SnapshotProtocol, asOfMs: number): string[] {
+export function farmSteps(p: SnapshotProtocol, asOfMs: number, impliedUsd: number): string[] {
   const chain = chainOf(p);
-  const capital = capitalFor(p);
-  const hold = holdDaysFor(ageDays(p, asOfMs));
+  const band = farmBand(impliedUsd);
+  const capital = band.capital;
+  const hold = holdDaysFor(ageDays(p, asOfMs), band.holdDays);
   return [
     {
       text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.',
@@ -376,12 +412,12 @@ export function farmSteps(p: SnapshotProtocol, asOfMs: number): string[] {
     },
     {
       text: actionFor(p, capital, chain),
-      cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`,
+      cost: `$${capital} of capital and about $${band.gas} of gas`,
       time: '15 minutes to set up',
     },
     {
-      text: `Make one qualifying action each week, such as to ${weeklyActionFor(p, capital)}.`,
-      cost: 'about $2 of gas a week',
+      text: `Make one qualifying action each week, such as to ${weeklyActionFor(p, band.weekly)}.`,
+      cost: `about $${band.weekly} of activity and $2 of gas a week`,
       time: '10 minutes a week',
     },
     {
@@ -451,6 +487,7 @@ export function buildBoard(snapshot: Snapshot): Board {
     .map(({ p, isWatchlist }) => {
       const age = ageDays(p, asOfMs);
       const base = baseValue(p.tvl_usd, fit);
+      const implied = impliedValue(p.tvl_usd, p.change_7d, age, fit);
       const row: BoardRow = {
         slug: p.slug,
         name: p.name,
@@ -460,12 +497,12 @@ export function buildBoard(snapshot: Snapshot): Board {
         change_7d: p.change_7d,
         age_days: age,
         rank: 0,
-        implied_value_usd: impliedValue(p.tvl_usd, p.change_7d, age, fit),
+        implied_value_usd: implied,
         peer_multiple: base / p.tvl_usd,
         base_value_usd: Math.round(base),
         growth_multiplier: growthMultiplier(p.change_7d),
         maturity_multiplier: maturityMultiplier(age),
-        farm_steps: farmSteps(p, asOfMs),
+        farm_steps: farmSteps(p, asOfMs, implied),
         is_watchlist: isWatchlist,
         token_rate_category: byCategory[p.category || 'Other']?.rate ?? null,
         token_rate_age: byAgeBand[ageBand(age)]?.rate ?? null,
