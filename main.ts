@@ -1,4 +1,4 @@
-// Token Radar's entrypoint, radar-2.
+// Token Radar's entrypoint, radar-3.
 //
 // It reads the sealed snapshot at --input (default /input/snapshot.json) and
 // writes the ranked board, the dashboard's data and the dossier to the output
@@ -73,7 +73,7 @@ cpSync(screenshots, join(out, 'screenshots'), { recursive: true });
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: 65536 }));
 
 console.log(
-  `radar-2: ${board.rows.length} rows (${watchlistSize} watchlist, ${earlySize} early), ` +
+  `${MODEL_VERSION}: ${board.rows.length} rows (${watchlistSize} watchlist, ${earlySize} early), ` +
     `log-log fit n=${board.model.fit_n} alpha=${board.model.alpha.toFixed(3)} beta=${board.model.beta.toFixed(3)} ` +
     `R2=${board.model.r2.toFixed(3)}, LOO median |log err|=${board.validation.loo.median_abs_log_err.toFixed(3)}`,
 );
